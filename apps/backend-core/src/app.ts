@@ -12,6 +12,7 @@ import educationRoutes from './modules/education/education.routes';
 import watchlistRoutes from './modules/watchlist/watchlist.routes';
 import tradingRoutes from './modules/trading/trading.routes';
 import communityRoutes from './modules/community/community.routes';
+import leadRoutes from './modules/leads/leads.routes';
 
 import { errorHandler } from './middlewares/error';
 
@@ -51,6 +52,7 @@ app.use('/api/v1/education', educationRoutes);
 app.use('/api/v1/watchlist', watchlistRoutes);
 app.use('/api/v1/trading', tradingRoutes);
 app.use('/api/v1/community', communityRoutes);
+app.use('/api/v1/leads', leadRoutes);
 
 // 🛑 GLOBAL ERROR HANDLER HARUS DI SINI (Paling Bawah)
 app.use(errorHandler);

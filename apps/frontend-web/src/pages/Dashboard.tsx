@@ -9,6 +9,14 @@ import { PieChart, Pie, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 import Sidebar from '../components/Sidebar';
 import TopHeader from '../components/TopHeader';
 import { API_URL, MARKET_API_URL } from '../config/api';
+import {
+  isDemoUser,
+  getDemoCashDelta,
+  getDemoCashTxCount,
+  recordDemoCashTx,
+  getDemoList,
+  DEMO_LIMITS,
+} from '../utils/demoStorage';
 
 export default function Dashboard() {
   const navigate = useNavigate();
@@ -24,6 +32,9 @@ export default function Dashboard() {
   const [cashAction, setCashAction] = useState<'DEPOSIT' | 'WITHDRAW'>('DEPOSIT');
   const [cashAmount, setCashAmount] = useState<number | ''>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const isDemo = isDemoUser();
+  const [demoCashDelta, setDemoCashDelta] = useState<number>(() => getDemoCashDelta());
+  const [demoCashCount, setDemoCashCount] = useState<number>(() => getDemoCashTxCount());
 
   // State Live Market
   const [liveMarket, setLiveMarket] = useState<any[]>([]);
@@ -80,19 +91,40 @@ export default function Dashboard() {
     e.preventDefault();
     if (!cashAmount || cashAmount <= 0) return;
 
+    // --- LOGIKA MODE DEMO (HYBRID LOCALSTORAGE) ---
+    if (isDemo) {
+      if (demoCashCount >= DEMO_LIMITS.CASH_TX) {
+        alert(`Batas simulasi tercapai (maks. ${DEMO_LIMITS.CASH_TX} transaksi kas di Mode Demo).`);
+        return;
+      }
+      const amountNum = Number(cashAmount);
+      if (cashAction === 'WITHDRAW' && amountNum > balance) {
+        alert('Saldo kas tidak mencukupi.');
+        return;
+      }
+      const delta = cashAction === 'DEPOSIT' ? amountNum : -amountNum;
+      recordDemoCashTx(delta);
+      setDemoCashDelta(getDemoCashDelta());
+      setDemoCashCount(getDemoCashTxCount());
+      setIsCashModalOpen(false);
+      setCashAmount('');
+      return;
+    }
+
+    // --- LOGIKA USER / ADMIN ASLI ---
     const token = localStorage.getItem('token');
     setIsSubmitting(true);
-    
+
     try {
       const endpoint = cashAction === 'DEPOSIT' ? 'topup' : 'withdraw';
-      await axios.post(`${API_URL}/api/v1/portfolios/${endpoint}`, 
+      await axios.post(`${API_URL}/api/v1/portfolios/${endpoint}`,
         { amount: Number(cashAmount) },
         { headers: { Authorization: `Bearer ${token}` } }
       );
-      
+
       setIsCashModalOpen(false);
       setCashAmount('');
-      fetchData(); // Refresh data saldo
+      fetchData();
     } catch (error: any) {
       alert(error.response?.data?.message || "Transaksi gagal.");
     } finally {
@@ -108,26 +140,33 @@ export default function Dashboard() {
 
   // Kalkulasi Kekayaan
   const getExchangeRate = (ticker: string) => (ticker.includes('-USD') || (!ticker.includes('.JK') && ticker.length <= 5)) ? usdRate : 1;
-  
-  const totalAssetValueIDR = useMemo(() => {
-    if (!portfolioData) return 0;
-    return portfolioData.positions.reduce((acc, pos) => acc + (pos.amount * pos.averagePrice * getExchangeRate(pos.ticker)), 0);
-  }, [portfolioData, usdRate]);
 
-  const balance = portfolioData?.portfolio?.balance || 0;
+  // Gabungkan posisi bawaan DB + posisi tambahan dari Mode Demo
+  const allPositions = useMemo(() => {
+    const dbPositions = portfolioData?.positions || [];
+    if (!isDemo) return dbPositions;
+    const demoPositions = getDemoList<any>('demo_positions');
+    return [...dbPositions, ...demoPositions];
+  }, [portfolioData, isDemo]);
+
+  const totalAssetValueIDR = useMemo(() => {
+    return allPositions.reduce((acc, pos) => acc + (pos.amount * pos.averagePrice * getExchangeRate(pos.ticker)), 0);
+  }, [allPositions, usdRate]);
+
+  const baseBalance = portfolioData?.portfolio?.balance || 0;
+  const balance = isDemo ? Math.max(0, baseBalance + demoCashDelta) : baseBalance;
   const totalWealth = balance + totalAssetValueIDR;
 
   // Data Pie Chart
   const pieData = useMemo(() => {
-    if (!portfolioData) return [];
-    const data = portfolioData.positions.map(pos => ({
+    const data = allPositions.map(pos => ({
       name: pos.ticker,
       value: pos.amount * pos.averagePrice * getExchangeRate(pos.ticker)
     }));
     // Tambahkan Kas ke dalam Pie Chart
     if (balance > 0) data.push({ name: 'Kas (IDR)', value: balance });
     return data;
-  }, [portfolioData, balance, usdRate]);
+  }, [allPositions, balance, usdRate]);
 
   const COLORS = ['#B5F54B', '#111827', '#3B82F6', '#8B5CF6', '#F59E0B', '#EF4444'];
 
@@ -144,6 +183,12 @@ export default function Dashboard() {
               <X size={24} />
             </button>
             <h2 className="text-2xl font-bold mb-6 text-gray-900">Kelola Saldo Kas</h2>
+
+            {isDemo && (
+              <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 mb-4">
+                Mode Demo: Sisa kuota transaksi kas <strong>{DEMO_LIMITS.CASH_TX - demoCashCount}/{DEMO_LIMITS.CASH_TX}</strong>. Saldo awal bawaan tetap aman.
+              </p>
+            )}
             
             <div className="flex p-1 bg-gray-100 rounded-xl mb-6">
               <button type="button" onClick={() => setCashAction('DEPOSIT')} className={`flex-1 py-2 text-sm font-bold rounded-lg transition ${cashAction === 'DEPOSIT' ? 'bg-white text-green-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>Deposit</button>

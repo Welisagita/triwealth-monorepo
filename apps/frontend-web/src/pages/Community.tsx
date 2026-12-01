@@ -5,12 +5,20 @@ import { MessageSquare, Flame, TrendingUp, ShieldAlert, Send, X, Megaphone, Tras
 import Sidebar from '../components/Sidebar';
 import TopHeader from '../components/TopHeader';
 import { API_URL } from '../config/api';
+import {
+  isDemoUser,
+  getDemoList,
+  saveDemoList,
+  trackDemoAction,
+  DEMO_LIMITS,
+} from '../utils/demoStorage';
 
 export default function Community() {
   const navigate = useNavigate();
   
   const [userData, setUserData] = useState({ id: '', name: 'Memuat...', email: '', role: 'USER', riskProfile: 'CONSERVATIVE' });
   const [isLoading, setIsLoading] = useState(true);
+  const isDemo = isDemoUser();
 
   // State Utama
   const [posts, setPosts] = useState<any[]>([]);
@@ -88,11 +96,22 @@ export default function Community() {
         axios.get(`${API_URL}/api/v1/community/leaderboard`, { headers: { Authorization: `Bearer ${token}` } })
       ]);
       
+      const dbPosts = feedRes.data.data;
+
       if (isLoadMore) {
-        setPosts(prev => [...prev, ...feedRes.data.data]);
+        setPosts(prev => [...prev, ...dbPosts]);
         setPage(currentPage);
       } else {
-        setPosts(feedRes.data.data);
+        if (isDemo) {
+          const demoPosts = getDemoList<any>('demo_posts').filter(p => {
+            const matchCircle = activeCircle === 'ALL' || p.user?.riskProfile === activeCircle;
+            const matchTag = !activeTag || p.content.toLowerCase().includes(activeTag.toLowerCase());
+            return matchCircle && matchTag;
+          });
+          setPosts([...demoPosts, ...dbPosts]);
+        } else {
+          setPosts(dbPosts);
+        }
         setPage(1);
       }
       setHasMore(feedRes.data.data.length === 10);
@@ -111,15 +130,48 @@ export default function Community() {
   const handleCreatePost = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newPostContent.trim()) return;
+
+    // --- LOGIKA MODE DEMO ---
+    if (isDemo) {
+      const currentDemoPosts = getDemoList<any>('demo_posts');
+      if (currentDemoPosts.length >= DEMO_LIMITS.POSTS) {
+        alert(`Batas simulasi tercapai (maks. ${DEMO_LIMITS.POSTS} postingan baru di Mode Demo).`);
+        return;
+      }
+
+      const newDemoPost = {
+        id: `demo-post-${Date.now()}`,
+        userId: userData.id,
+        content: newPostContent.trim(),
+        createdAt: new Date().toISOString(),
+        likesCount: 0,
+        commentsCount: 0,
+        isLikedByMe: false,
+        isDemo: true,
+        user: {
+          name: userData.name,
+          role: userData.role,
+          riskProfile: userData.riskProfile || 'MODERATE',
+        },
+      };
+
+      saveDemoList('demo_posts', [newDemoPost, ...currentDemoPosts]);
+      setPosts(prev => [newDemoPost, ...prev]);
+      setNewPostContent('');
+      trackDemoAction();
+      return;
+    }
+
+    // --- LOGIKA USER / ADMIN ASLI ---
     setIsSubmitting(true);
     try {
       const token = localStorage.getItem('token');
-      await axios.post(`${API_URL}/api/v1/community`, 
+      await axios.post(`${API_URL}/api/v1/community`,
         { content: newPostContent },
         { headers: { Authorization: `Bearer ${token}` } }
       );
       setNewPostContent('');
-      fetchCommunityData(false); 
+      fetchCommunityData(false);
     } catch (error) {
       alert("Gagal membuat postingan.");
     } finally {
@@ -128,11 +180,24 @@ export default function Community() {
   };
 
   const handleLike = async (postId: string, isCurrentlyLiked: boolean) => {
-    setPosts(posts.map(p => p.id === postId ? {
+    setPosts(prev => prev.map(p => p.id === postId ? {
       ...p,
       isLikedByMe: !isCurrentlyLiked,
-      likesCount: isCurrentlyLiked ? p.likesCount - 1 : p.likesCount + 1
+      likesCount: isCurrentlyLiked ? Math.max(0, p.likesCount - 1) : p.likesCount + 1
     } : p));
+
+    // Di Mode Demo, cukup update tampilan lokal & catat jika itu post demo
+    if (isDemo) {
+      if (postId.startsWith('demo-post-')) {
+        const updatedDemo = getDemoList<any>('demo_posts').map(p => p.id === postId ? {
+          ...p,
+          isLikedByMe: !isCurrentlyLiked,
+          likesCount: isCurrentlyLiked ? Math.max(0, p.likesCount - 1) : p.likesCount + 1
+        } : p);
+        saveDemoList('demo_posts', updatedDemo);
+      }
+      return;
+    }
 
     try {
       const token = localStorage.getItem('token');
@@ -140,48 +205,84 @@ export default function Community() {
         headers: { Authorization: `Bearer ${token}` }
       });
     } catch (error) {
-      fetchCommunityData(false); 
+      fetchCommunityData(false);
     }
   };
 
-  // FITUR BARU: Hapus Postingan
   const handleDeletePost = async (postId: string) => {
+    if (isDemo) {
+      if (!postId.startsWith('demo-post-')) {
+        alert("Postingan bawaan tidak dapat dihapus di Mode Demo.");
+        return;
+      }
+      if (!window.confirm("Yakin ingin menghapus diskusi demo ini?")) return;
+      const updatedDemo = getDemoList<any>('demo_posts').filter(p => p.id !== postId);
+      saveDemoList('demo_posts', updatedDemo);
+      setPosts(prev => prev.filter(p => p.id !== postId));
+      return;
+    }
+
     if (!window.confirm("Yakin ingin menghapus diskusi ini?")) return;
     try {
       const token = localStorage.getItem('token');
-      await axios.delete(`${API_URL}/api/v1/community/${postId}`, { 
-        headers: { Authorization: `Bearer ${token}` } 
+      await axios.delete(`${API_URL}/api/v1/community/${postId}`, {
+        headers: { Authorization: `Bearer ${token}` }
       });
-      setPosts(posts.filter(p => p.id !== postId));
-    } catch (error) { 
-      alert("Gagal menghapus postingan"); 
+      setPosts(prev => prev.filter(p => p.id !== postId));
+    } catch (error) {
+      alert("Gagal menghapus postingan");
     }
   };
 
   // FITUR BARU: Hapus Komentar
   const handleDeleteComment = async (commentId: string) => {
+    if (isDemo) {
+      if (!commentId.startsWith('demo-comment-')) {
+        alert("Komentar bawaan tidak dapat dihapus di Mode Demo.");
+        return;
+      }
+      if (!window.confirm("Hapus komentar demo ini?")) return;
+      const updatedDemo = getDemoList<any>('demo_comments').filter(c => c.id !== commentId);
+      saveDemoList('demo_comments', updatedDemo);
+      setComments(prev => prev.filter(c => c.id !== commentId));
+      if (selectedPost) {
+        setPosts(prev => prev.map(p => p.id === selectedPost.id ? { ...p, commentsCount: Math.max(0, p.commentsCount - 1) } : p));
+      }
+      return;
+    }
+
     if (!window.confirm("Hapus komentar ini?")) return;
     try {
       const token = localStorage.getItem('token');
-      await axios.delete(`${API_URL}/api/v1/community/comments/${commentId}`, { 
-        headers: { Authorization: `Bearer ${token}` } 
+      await axios.delete(`${API_URL}/api/v1/community/comments/${commentId}`, {
+        headers: { Authorization: `Bearer ${token}` }
       });
-      setComments(comments.filter(c => c.id !== commentId));
-      fetchCommunityData(false); // Update angka komentar di feed utama
-    } catch (error) { 
-      alert("Gagal menghapus komentar"); 
+      setComments(prev => prev.filter(c => c.id !== commentId));
+      fetchCommunityData(false);
+    } catch (error) {
+      alert("Gagal menghapus komentar");
     }
   };
 
   const openCommentModal = async (post: any) => {
     setSelectedPost(post);
+    const localComments = isDemo
+      ? getDemoList<any>('demo_comments').filter(c => c.postId === post.id)
+      : [];
+
+    if (isDemo && post.id.startsWith('demo-post-')) {
+      setComments(localComments);
+      return;
+    }
+
     try {
       const token = localStorage.getItem('token');
       const res = await axios.get(`${API_URL}/api/v1/community/${post.id}/comments`, {
         headers: { Authorization: `Bearer ${token}` }
       });
-      setComments(res.data.data);
-    } catch(err) {
+      setComments([...res.data.data, ...localComments]);
+    } catch (err) {
+      setComments(localComments);
       console.error("Gagal mengambil komentar", err);
     }
   };
@@ -189,16 +290,35 @@ export default function Community() {
   const handleSubmitComment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newComment.trim() || !selectedPost) return;
+
+    if (isDemo) {
+      const newDemoComment = {
+        id: `demo-comment-${Date.now()}`,
+        postId: selectedPost.id,
+        userId: userData.id,
+        content: newComment.trim(),
+        createdAt: new Date().toISOString(),
+        user: { name: userData.name },
+      };
+      const allDemoComments = getDemoList<any>('demo_comments');
+      saveDemoList('demo_comments', [...allDemoComments, newDemoComment]);
+      setComments(prev => [...prev, newDemoComment]);
+      setPosts(prev => prev.map(p => p.id === selectedPost.id ? { ...p, commentsCount: (p.commentsCount || 0) + 1 } : p));
+      setNewComment('');
+      trackDemoAction();
+      return;
+    }
+
     setIsCommenting(true);
     try {
       const token = localStorage.getItem('token');
-      await axios.post(`${API_URL}/api/v1/community/${selectedPost.id}/comments`, 
-        { content: newComment }, 
+      await axios.post(`${API_URL}/api/v1/community/${selectedPost.id}/comments`,
+        { content: newComment },
         { headers: { Authorization: `Bearer ${token}` } }
       );
       setNewComment('');
-      openCommentModal(selectedPost); 
-      fetchCommunityData(false); 
+      openCommentModal(selectedPost);
+      fetchCommunityData(false);
     } catch (err) {
       alert('Gagal mengirim komentar');
     } finally {

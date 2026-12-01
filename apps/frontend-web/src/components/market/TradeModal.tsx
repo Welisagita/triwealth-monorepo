@@ -2,6 +2,14 @@ import { useState } from 'react';
 import { X, ArrowRightLeft, Loader2, CheckCircle2 } from 'lucide-react';
 import axios from 'axios';
 import { API_URL } from '../../config/api';
+import {
+  isDemoUser,
+  getDemoList,
+  saveDemoList,
+  getDemoCashDelta,
+  trackDemoAction,
+  DEMO_LIMITS,
+} from '../../utils/demoStorage';
 
 interface Props {
   isOpen: boolean;
@@ -17,41 +25,119 @@ export default function TradeModal({ isOpen, onClose, userData, quote, activeCat
   const [isLoading, setIsLoading] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const isDemo = isDemoUser();
 
   if (!isOpen || !quote) return null;
 
   const totalValue = (Number(amount) || 0) * quote.price;
 
   const handleTrade = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!amount || Number(amount) <= 0) return;
+  e.preventDefault();
+  if (!amount || Number(amount) <= 0) return;
 
-    setIsLoading(true);
-    setErrorMsg('');
-    
-    try {
-      const endpoint = tradeType === 'BUY' ? '/api/v1/trading/buy' : '/api/v1/trading/sell';
-      await axios.post(`${API_URL}${endpoint}`, {
-        userId: userData.id,
-        ticker: quote.ticker,
-        name: quote.name,
-        assetType: activeCategory,
-        amount: Number(amount),
-        price: quote.price
-      });
+  setErrorMsg('');
 
-      setIsSuccess(true);
-      setTimeout(() => {
-        setIsSuccess(false);
-        setAmount('');
-        onClose();
-      }, 2000);
-    } catch (error: any) {
-      setErrorMsg(error.response?.data?.message || 'Terjadi kesalahan saat memproses transaksi.');
-    } finally {
-      setIsLoading(false);
+  // --- LOGIKA MODE DEMO (HYBRID LOCALSTORAGE) ---
+  if (isDemo) {
+    const demoTrx = getDemoList<any>('demo_transactions');
+    if (demoTrx.length >= DEMO_LIMITS.TRADES) {
+      setErrorMsg(`Batas simulasi tercapai (maks. ${DEMO_LIMITS.TRADES} transaksi trading di Mode Demo).`);
+      return;
     }
-  };
+
+    const demoPositions = getDemoList<any>('demo_positions');
+    const qty = Number(amount);
+    const isUSD = quote.currency === 'USD';
+    const totalIDR = isUSD ? totalValue * 15500 : totalValue;
+
+    if (tradeType === 'SELL') {
+      const existingIdx = demoPositions.findIndex((p) => p.ticker === quote.ticker);
+      if (existingIdx === -1 || demoPositions[existingIdx].amount < qty) {
+        setErrorMsg('Aset bawaan terkunci di Mode Demo. Anda hanya dapat menjual aset yang dibeli selama sesi demo.');
+        return;
+      }
+
+      demoPositions[existingIdx].amount -= qty;
+      const updatedPositions = demoPositions.filter((p) => p.amount > 0);
+      saveDemoList('demo_positions', updatedPositions);
+
+      // Tambah kas demo
+      localStorage.setItem('demo_cash_delta', String(getDemoCashDelta() + totalIDR));
+    } else {
+      // BUY
+      const existingIdx = demoPositions.findIndex((p) => p.ticker === quote.ticker);
+      if (existingIdx > -1) {
+        const oldPos = demoPositions[existingIdx];
+        const newAmount = oldPos.amount + qty;
+        const newAvg = ((oldPos.amount * oldPos.averagePrice) + (qty * quote.price)) / newAmount;
+        demoPositions[existingIdx] = { ...oldPos, amount: newAmount, averagePrice: newAvg };
+      } else {
+        demoPositions.push({
+          id: `demo-pos-${Date.now()}`,
+          ticker: quote.ticker,
+          name: quote.name,
+          assetType: activeCategory,
+          amount: qty,
+          averagePrice: quote.price,
+          isDemo: true,
+        });
+      }
+      saveDemoList('demo_positions', demoPositions);
+
+      // Kurangi kas demo
+      localStorage.setItem('demo_cash_delta', String(getDemoCashDelta() - totalIDR));
+    }
+
+    // Catat riwayat transaksi demo
+    const newTrx = {
+      id: `demo-trx-${Date.now()}`,
+      ticker: quote.ticker,
+      type: tradeType,
+      amount: qty,
+      price: quote.price,
+      totalValue,
+      createdAt: new Date().toISOString(),
+      isDemo: true,
+    };
+    saveDemoList('demo_transactions', [newTrx, ...demoTrx]);
+
+    trackDemoAction();
+    window.dispatchEvent(new Event('demo-portfolio-updated'));
+
+    setIsSuccess(true);
+    setTimeout(() => {
+      setIsSuccess(false);
+      setAmount('');
+      onClose();
+    }, 1500);
+    return;
+  }
+
+  // --- LOGIKA USER / ADMIN ASLI ---
+  setIsLoading(true);
+  try {
+    const endpoint = tradeType === 'BUY' ? '/api/v1/trading/buy' : '/api/v1/trading/sell';
+    await axios.post(`${API_URL}${endpoint}`, {
+      userId: userData.id,
+      ticker: quote.ticker,
+      name: quote.name,
+      assetType: activeCategory,
+      amount: Number(amount),
+      price: quote.price
+    });
+
+    setIsSuccess(true);
+    setTimeout(() => {
+      setIsSuccess(false);
+      setAmount('');
+      onClose();
+    }, 2000);
+  } catch (error: any) {
+    setErrorMsg(error.response?.data?.message || 'Terjadi kesalahan saat memproses transaksi.');
+  } finally {
+    setIsLoading(false);
+  }
+};
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-gray-900/60 backdrop-blur-sm animate-in fade-in duration-200">

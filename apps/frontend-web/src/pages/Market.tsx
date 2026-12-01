@@ -4,6 +4,13 @@ import axios from 'axios';
 import Sidebar from '../components/Sidebar';
 import TopHeader from '../components/TopHeader';
 import { API_URL, MARKET_API_URL } from '../config/api';
+import {
+  isDemoUser,
+  getDemoList,
+  saveDemoList,
+  trackDemoAction,
+  DEMO_LIMITS,
+} from '../utils/demoStorage';
 
 // Impor 6 Komponen yang sudah dipecah
 import CategoryTabs from '../components/market/CategoryTabs';
@@ -57,7 +64,8 @@ export default function Market() {
   const [quote, setQuote] = useState<any>(null);
   const [chartData, setChartData] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [watchlist, setWatchlist] = useState<{ticker: string, name: string}[]>([]);
+  const isDemo = isDemoUser();
+  const [watchlist, setWatchlist] = useState<{ ticker: string; name: string; isLocked?: boolean }[]>([]);
   const [isTradeModalOpen, setIsTradeModalOpen] = useState(false);
 
   const categoryScrollRef = useRef<HTMLDivElement>(null);
@@ -73,7 +81,22 @@ export default function Market() {
       .catch(() => navigate('/login'));
 
     axios.get(`${API_URL}/api/v1/watchlist/${payload.id}`)
-      .then(res => setWatchlist(res.data.data.map((item: any) => ({ ticker: item.ticker, name: item.name }))))
+      .then(res => {
+        const dbItems = res.data.data.map((item: any) => ({
+          ticker: item.ticker,
+          name: item.name,
+          isLocked: isDemo, // Kunci data bawaan saat Mode Demo
+        }));
+
+        if (isDemo) {
+          const demoItems = getDemoList<{ ticker: string; name: string }>('demo_watchlist')
+            .filter(d => !dbItems.some((db: any) => db.ticker === d.ticker))
+            .map(d => ({ ...d, isLocked: false }));
+          setWatchlist([...dbItems, ...demoItems]);
+        } else {
+          setWatchlist(dbItems);
+        }
+      })
       .catch(err => console.error("Gagal memuat watchlist", err));
   }, [navigate]);
 
@@ -132,10 +155,36 @@ export default function Market() {
 
   const toggleWatchlist = async () => {
     if (!userData.id || !quote) return;
-    const isFaved = watchlist.some(item => item.ticker === quote.ticker);
+    const existingItem = watchlist.find(item => item.ticker === quote.ticker);
 
+    // --- LOGIKA MODE DEMO (HYBRID LOCALSTORAGE) ---
+    if (isDemo) {
+      const currentDemoItems = getDemoList<{ ticker: string; name: string }>('demo_watchlist');
+
+      if (existingItem) {
+        if (existingItem.isLocked) {
+          alert('Aset watchlist bawaan tidak dapat dihapus di Mode Demo.');
+          return;
+        }
+        const updatedDemo = currentDemoItems.filter(t => t.ticker !== quote.ticker);
+        saveDemoList('demo_watchlist', updatedDemo);
+        setWatchlist(prev => prev.filter(t => t.ticker !== quote.ticker));
+      } else {
+        if (currentDemoItems.length >= DEMO_LIMITS.WATCHLIST) {
+          alert(`Batas simulasi tercapai (maks. ${DEMO_LIMITS.WATCHLIST} aset tambahan di Watchlist).`);
+          return;
+        }
+        const newItem = { ticker: quote.ticker, name: quote.name };
+        saveDemoList('demo_watchlist', [...currentDemoItems, newItem]);
+        setWatchlist(prev => [...prev, { ...newItem, isLocked: false }]);
+        trackDemoAction();
+      }
+      return;
+    }
+
+    // --- LOGIKA USER / ADMIN ASLI ---
     try {
-      if (isFaved) {
+      if (existingItem) {
         await axios.delete(`${API_URL}/api/v1/watchlist/${userData.id}/${quote.ticker}`);
         setWatchlist(prev => prev.filter(t => t.ticker !== quote.ticker));
       } else {

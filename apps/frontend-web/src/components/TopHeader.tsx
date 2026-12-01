@@ -49,11 +49,19 @@ export default function TopHeader({ leftContent, userData }: TopHeaderProps) {
 
       {/* KOLOM KANAN */}
       <div className="flex items-center space-x-6">
-        {/* Badge Mode Demo Interaktif */}
+        {/* Badge Mode Demo & Tombol CTA Hubungi Saya */}
         {!isAdmin && (
-          <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold">
-            <Sparkles size={14} className="text-emerald-500" />
-            <span>Interactive Demo Mode</span>
+          <div className="hidden sm:flex items-center gap-2.5">
+            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold">
+              <Sparkles size={14} className="text-emerald-500" />
+              <span>Interactive Demo Mode</span>
+            </div>
+            <button
+              onClick={() => window.dispatchEvent(new Event('open-contact-modal'))}
+              className="px-3.5 py-1.5 rounded-full bg-gray-900 hover:bg-black text-white text-xs font-bold transition shadow-sm cursor-pointer"
+            >
+              Buat Platform Ini
+            </button>
           </div>
         )}
 

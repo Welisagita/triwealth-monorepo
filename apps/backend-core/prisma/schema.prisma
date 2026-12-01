@@ -163,3 +163,16 @@ model Like {
   @@unique([userId, postId])
   @@map("likes")
 }
+
+// ==========================================
+// --- DOMAIN: LEADS (PORTFOLIO CONTACT) ---
+// ==========================================
+model Lead {
+  id        String   @id @default(uuid())
+  name      String
+  email     String
+  message   String?
+  createdAt DateTime @default(now())
+
+  @@map("leads")
+}

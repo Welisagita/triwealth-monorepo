@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import axios from 'axios';
 import { Wallet, History, ArrowDownRight, ArrowUpRight, Search, Filter } from 'lucide-react';
 import { API_URL } from '../../config/api';
+import { isDemoUser, getDemoList, getDemoCashDelta } from '../../utils/demoStorage';
 
 interface Props {
   onTradeAsset: (ticker: string, name: string) => void;
@@ -11,6 +12,8 @@ export default function PortfolioSection({ onTradeAsset }: Props) {
   const [data, setData] = useState<{ portfolio: any, positions: any[], transactions: any[] } | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [usdRate, setUsdRate] = useState<number>(15500);
+  const isDemo = isDemoUser();
+  const [demoVersion, setDemoVersion] = useState(0);
 
   // STATE UNTUK FILTER RIWAYAT
   const [searchQuery, setSearchQuery] = useState('');
@@ -43,43 +46,59 @@ export default function PortfolioSection({ onTradeAsset }: Props) {
   };
 
   useEffect(() => {
-    fetchPortfolioAndRate();
+  fetchPortfolioAndRate();
+  const handleDemoUpdate = () => setDemoVersion((v) => v + 1);
+  window.addEventListener('demo-portfolio-updated', handleDemoUpdate);
+  return () => window.removeEventListener('demo-portfolio-updated', handleDemoUpdate);
   }, []);
 
   
 
-  // LOGIKA FILTER RIWAYAT TRANSAKSI
-  const filteredTransactions = useMemo(() => {
-    if (!data) return [];
-    return data.transactions.filter(trx => {
-      const matchSearch = trx.ticker.toLowerCase().includes(searchQuery.toLowerCase());
-      const matchType = filterType === 'ALL' ? true : trx.type === filterType;
-      
-      const trxDate = new Date(trx.createdAt).getTime();
-      const start = startDate ? new Date(startDate).setHours(0, 0, 0, 0) : null;
-      const end = endDate ? new Date(endDate).setHours(23, 59, 59, 999) : null;
+  // Gabungkan data DB + Demo LocalStorage
+    const mergedPositions = useMemo(() => {
+      if (!data) return [];
+      if (!isDemo) return data.positions;
+      return [...data.positions, ...getDemoList<any>('demo_positions')];
+    }, [data, isDemo, demoVersion]);
 
-      const matchStart = start ? trxDate >= start : true;
-      const matchEnd = end ? trxDate <= end : true;
+    const mergedTransactions = useMemo(() => {
+      if (!data) return [];
+      if (!isDemo) return data.transactions;
+      return [...getDemoList<any>('demo_transactions'), ...data.transactions];
+    }, [data, isDemo, demoVersion]);
 
-      return matchSearch && matchType && matchStart && matchEnd;
-    });
-  }, [data, searchQuery, filterType, startDate, endDate]);
+    // LOGIKA FILTER RIWAYAT TRANSAKSI
+    const filteredTransactions = useMemo(() => {
+      return mergedTransactions.filter(trx => {
+        const matchSearch = trx.ticker.toLowerCase().includes(searchQuery.toLowerCase());
+        const matchType = filterType === 'ALL' ? true : trx.type === filterType;
 
+        const trxDate = new Date(trx.createdAt).getTime();
+        const start = startDate ? new Date(startDate).setHours(0, 0, 0, 0) : null;
+        const end = endDate ? new Date(endDate).setHours(23, 59, 59, 999) : null;
 
-  if (isLoading || !data) {
-    return <div className="flex justify-center py-20 text-gray-400">Memuat Portofolio...</div>;
-  }
+        const matchStart = start ? trxDate >= start : true;
+        const matchEnd = end ? trxDate <= end : true;
 
-  const { portfolio, positions } = data;
-  
-  const isUSDAsset = (ticker: string) => ticker.includes('-USD') || (!ticker.includes('.JK') && ticker.length <= 5);
-  const getExchangeRate = (ticker: string) => isUSDAsset(ticker) ? usdRate : 1;
+        return matchSearch && matchType && matchStart && matchEnd;
+      });
+    }, [mergedTransactions, searchQuery, filterType, startDate, endDate]);
 
-  const totalAssetValueIDR = positions.reduce((acc, pos) => {
-    return acc + (pos.amount * pos.averagePrice * getExchangeRate(pos.ticker));
-  }, 0);
-  const totalWealth = portfolio.balance + totalAssetValueIDR;
+    if (isLoading || !data) {
+      return <div className="flex justify-center py-20 text-gray-400">Memuat Portofolio...</div>;
+    }
+
+    const { portfolio } = data;
+    const positions = mergedPositions;
+    const effectiveBalance = isDemo ? Math.max(0, portfolio.balance + getDemoCashDelta()) : portfolio.balance;
+
+    const isUSDAsset = (ticker: string) => ticker.includes('-USD') || (!ticker.includes('.JK') && ticker.length <= 5);
+    const getExchangeRate = (ticker: string) => isUSDAsset(ticker) ? usdRate : 1;
+
+    const totalAssetValueIDR = positions.reduce((acc, pos) => {
+      return acc + (pos.amount * pos.averagePrice * getExchangeRate(pos.ticker));
+    }, 0);
+    const totalWealth = effectiveBalance + totalAssetValueIDR;
 
   return (
     <div className="flex flex-col space-y-8 animate-in fade-in duration-300">
@@ -92,7 +111,7 @@ export default function PortfolioSection({ onTradeAsset }: Props) {
           <div className="flex gap-6">
             <div>
               <p className="text-gray-500 text-xs uppercase tracking-wider mb-1">Kas Tersedia</p>
-              <p className="text-xl font-bold text-green-400">Rp {portfolio.balance.toLocaleString('id-ID', { maximumFractionDigits: 0 })}</p>
+              <p className="text-xl font-bold text-green-400">Rp {effectiveBalance.toLocaleString('id-ID', { maximumFractionDigits: 0 })}</p>
             </div>
             <div>
               <p className="text-gray-500 text-xs uppercase tracking-wider mb-1">Nilai Aset Diinvestasikan</p>
