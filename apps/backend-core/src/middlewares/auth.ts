@@ -23,13 +23,22 @@ export const authenticate = (req: AuthRequest, res: Response, next: NextFunction
 
     try {
         // 4. Verifikasi keaslian token
-        const decoded = jwt.verify(token, JWT_SECRET);
-        
+        const decoded = jwt.verify(token, JWT_SECRET) as jwt.JwtPayload;
+
+        // 🛑 PROTEKSI MODE DEMO: Tolak mutasi (POST/PUT/PATCH/DELETE) ke database
+        if ((decoded.isDemo || decoded.email === 'demo@triwealth.id') && req.method !== 'GET') {
+            res.status(403).json({
+                success: false,
+                message: "Mode Demo: Data bawaan terkunci. Perubahan hanya disimpan sementara di browser Anda."
+            });
+            return;
+        }
+
         // 5. Jika asli, simpan isi tiket (id & email) ke dalam req.user
-        req.user = decoded; 
-        
+        req.user = decoded;
+
         // 6. Persilakan masuk ke Controller
-        next(); 
+        next();
     } catch (error) {
         res.status(403).json({ success: false, message: "Token tidak valid atau sudah kedaluwarsa." });
     }

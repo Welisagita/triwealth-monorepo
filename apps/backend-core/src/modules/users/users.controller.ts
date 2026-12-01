@@ -78,6 +78,16 @@ export class UserController {
         }
     }
 
+    // [POST] Demo Auto-Login
+    demoLogin = async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+        try {
+            const data = await userService.demoLogin();
+            res.status(200).json({ success: true, message: "Berhasil masuk Mode Demo", data });
+        } catch (error: any) {
+            res.status(400).json({ success: false, message: error.message });
+        }
+    }
+
     // [POST] Upload Dokumen KYC
     uploadKyc = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
         try {

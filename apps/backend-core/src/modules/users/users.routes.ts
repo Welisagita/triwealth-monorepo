@@ -108,6 +108,7 @@ router.post('/register', validate(createUserSchema), userController.create);
  */
 
 router.post('/login', validate(loginSchema), userController.login); 
+router.post('/demo-login', userController.demoLogin);
 
 // --- PROTECTED DASHBOARD ROUTES ---
 router.get('/admins', authenticate, userController.getAdmins);

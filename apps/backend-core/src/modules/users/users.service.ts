@@ -182,6 +182,23 @@ export class UserService {
         return { user: userTanpaPassword, token };
     }
 
+    // [POST] Silent Auto-Login untuk Mode Demo
+    async demoLogin() {
+        const user = await prisma.user.findUnique({ where: { email: 'demo@triwealth.id' } });
+        if (!user) {
+            throw new Error("Akun demo belum tersedia. Jalankan seed-demo terlebih dahulu.");
+        }
+
+        const token = jwt.sign(
+            { id: user.id, email: user.email, role: user.role, isDemo: true },
+            JWT_SECRET,
+            { expiresIn: '7d' }
+        );
+
+        const { password, ...userTanpaPassword } = user;
+        return { user: userTanpaPassword, token };
+    }
+
     // [PUT/PATCH] Memperbarui data user
     async updateUser(id: string, data: Prisma.UserUpdateInput) {
         await this.getUserProfile(id); 
